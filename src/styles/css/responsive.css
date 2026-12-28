@@ -2,29 +2,15 @@
    Responsive Design - Media Queries
    ============================================ */
 
-/* Large screens */
-@media (min-width: 1200px) {
+/* Medium screens / Compact Desktop */
+@media (min-width: 769px) and (max-width: 1099px) {
     .shortcuts-grid {
-        grid-template-columns: repeat(3, 1fr);
+        grid-template-columns: 196px minmax(0, 1fr);
+        gap: 16px;
     }
-}
 
-/* Medium screens */
-@media (min-width: 768px) and (max-width: 1199px) {
-    .shortcuts-grid {
-        grid-template-columns: repeat(2, 1fr);
-    }
-}
-
-/* Category Grid Responsive */
-@media (max-width: 1400px) {
     .category-grid {
-        grid-template-columns: repeat(auto-fill, 76px);
-        gap: 10px;
-    }
-    
-    .shortcut-item {
-        width: 76px;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 
@@ -32,8 +18,52 @@
 @media (max-width: 768px) {
     .shortcuts-grid {
         grid-template-columns: 1fr;
-        gap: 16px;
+        gap: 14px;
         padding: 12px;
+    }
+
+    .section-sidebar {
+        position: static;
+        flex-direction: row;
+        overflow-x: auto;
+        flex-wrap: nowrap;
+        gap: 8px;
+        padding-bottom: 4px;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .section-sidebar::-webkit-scrollbar {
+        display: none;
+    }
+
+    .sidebar-item {
+        width: auto;
+        flex: 0 0 auto;
+        padding: 8px 12px;
+        white-space: nowrap;
+    }
+
+    .sidebar-item:hover {
+        transform: none;
+    }
+
+    .sidebar-item.drop-before::before,
+    .sidebar-item.drop-after::after {
+        top: 6px;
+        bottom: 6px;
+        left: auto;
+        right: auto;
+        width: 2px;
+        height: auto;
+    }
+
+    .sidebar-item.drop-before::before {
+        left: -5px;
+    }
+
+    .sidebar-item.drop-after::after {
+        right: -5px;
     }
 
     .container {
@@ -52,15 +82,18 @@
     }
 
     .widgets-area {
-        grid-template-columns: 1fr 1fr;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
         grid-template-rows: auto auto auto auto;
         height: auto;
-        gap: 8px;
+        min-height: 0;
+        margin-bottom: 20px;
+        gap: 10px;
     }
 
     .clock-widget {
         grid-column: 1 / -1;
         grid-row: 1;
+        justify-self: center;
         text-align: center;
         font-size: clamp(2.5rem, 8vw, 3.5rem);
     }
@@ -69,6 +102,9 @@
         grid-column: 1;
         grid-row: 2;
         justify-self: stretch;
+        align-self: stretch;
+        justify-content: center;
+        margin-left: 0;
         width: 100%;
         max-width: none;
     }
@@ -77,6 +113,8 @@
         grid-column: 2;
         grid-row: 2;
         justify-self: stretch;
+        align-self: stretch;
+        justify-content: center;
         width: auto;
         max-width: none;
     }
@@ -145,34 +183,9 @@
         font-size: 16px;
     }
 
-    .shortcuts-grid {
-        gap: 15px;
-        padding: 15px;
-    }
-
-    .shortcut-item {
-        width: 66px;
-        height: 66px;
-    }
-
-    .shortcut-icon {
-        width: 52px;
-        height: 52px;
-        border-radius: 14px;
-    }
-
-    .shortcut-icon img {
-        width: 38px;
-        height: 38px;
-    }
-
     .category-grid {
-        grid-template-columns: repeat(4, 1fr);
-        gap: 10px;
-    }
-    
-    .shortcut-item {
-        width: 100%;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
     }
 
     /* Modal Responsive */
@@ -205,12 +218,12 @@
         width: 100%;
         padding: 14px 24px;
     }
-    
+
     .section-actions {
         flex-direction: column;
         gap: 8px;
     }
-    
+
     .data-controls {
         width: 100%;
         justify-content: center;
@@ -236,7 +249,7 @@
         height: 100lvh !important;
         height: 100dvh !important;
     }
-    
+
     body {
         overflow-x: hidden !important;
         width: 100vw !important;
@@ -245,7 +258,7 @@
         min-height: 100dvh !important;
         position: relative !important;
     }
-    
+
     /* Force wallpaper to cover entire tablet screen - fixed from top */
     .wallpaper-bg {
         position: fixed !important;
@@ -260,7 +273,7 @@
         background-attachment: scroll !important;
         background-repeat: no-repeat !important;
     }
-    
+
     /* Fix body::before overlay for tablet */
     body::before {
         position: fixed !important;
@@ -293,7 +306,7 @@
         background-size: cover !important;
         background-position: center top !important;
     }
-    
+
     /* Fix body::before overlay for mobile */
     body::before {
         position: fixed !important;
@@ -305,7 +318,7 @@
         height: 100lvh !important;
         min-height: 100lvh !important;
     }
-    
+
     .search-widgets {
         gap: 12px;
     }
@@ -424,59 +437,51 @@
         font-size: 12px;
     }
 
-    .shortcuts-grid {
-        gap: 12px;
-    }
-
-    .shortcut-item {
-        width: calc((100vw - 80px) / 4);
-        height: calc((100vw - 80px) / 4);
-        min-width: 64px;
-        min-height: 64px;
-        padding-bottom: 8px;
-    }
-
-    .shortcut-icon {
-        width: calc(100% - 18px);
-        height: calc(100% - 18px);
-        border-radius: 12px;
-    }
-
-    .shortcut-icon img {
-        width: 70%;
-        height: 70%;
-    }
-    
     .category-section {
         padding: 14px;
         border-radius: 16px;
     }
-    
+
     .category-header {
         padding-bottom: 10px;
         margin-bottom: 10px;
     }
-    
+
     .category-title {
         font-size: 14px;
     }
-    
+
     .category-icon {
-        font-size: 20px;
+        font-size: 18px;
     }
 
     .category-grid {
-        grid-template-columns: repeat(4, 1fr);
+        grid-template-columns: 1fr;
         gap: 8px;
     }
-    
+
     .shortcut-item {
-        width: 100%;
+        height: 44px;
     }
-    
+
+    .shortcut-link {
+        padding: 0 10px;
+        gap: 9px;
+    }
+
+    .shortcut-icon {
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+    }
+
+    .shortcut-icon img {
+        width: 18px;
+        height: 18px;
+    }
+
     .shortcut-name {
-        font-size: 10px;
-        width: 100%;
+        font-size: 13px;
     }
 
     /* Modal */
@@ -518,15 +523,15 @@
         padding: 0;
         justify-content: center;
     }
-    
+
     .section-actions {
         padding: 0 10px;
     }
-    
+
     .data-controls {
         gap: 6px;
     }
-    
+
     .shortcut-menu-dropdown {
         min-width: 110px;
     }
@@ -539,7 +544,7 @@
         font-size: 14px;
         min-height: 44px;
     }
-    
+
     .shortcut-menu-dropdown {
         min-width: 120px;
     }

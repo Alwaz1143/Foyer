@@ -51,6 +51,32 @@ body.wallpaper-active .category-section {
   border-color: rgba(255, 255, 255, 0.2) !important;
 }
 
+body.wallpaper-active .sidebar-item {
+  background: rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
+}
+
+body.wallpaper-active .sidebar-item:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.34);
+}
+
+body.wallpaper-active .sidebar-item.active {
+  background: rgba(102, 126, 234, 0.28);
+  border-color: rgba(138, 158, 255, 0.72);
+  color: #ffffff;
+  box-shadow: 0 4px 18px rgba(102, 126, 234, 0.28);
+}
+
+body.wallpaper-active .sidebar-item.drag-over {
+  background: rgba(102, 126, 234, 0.36);
+  border-color: var(--accent-primary);
+}
+
 /* Photo Credit */
 .photo-credit {
   position: fixed;

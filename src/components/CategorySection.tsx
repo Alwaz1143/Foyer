@@ -10,16 +10,19 @@ const INITIAL_VISIBLE = 12;
 export default function CategorySection({
   category,
   categoryIndex,
+  isFilteredView = false,
 }: {
   category: Category;
   categoryIndex: number;
+  isFilteredView?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const displayName = getCategoryDisplayName(category) || category.name || "Untitled Section";
   const icon = (category.icon && category.icon.trim()) || "📁";
   const sites = category.websites ?? [];
   const siteCount = sites.length;
-  const hasOverflow = siteCount > INITIAL_VISIBLE;
+  const hasOverflow = !isFilteredView && siteCount > INITIAL_VISIBLE;
+  const isCollapsed = hasOverflow && !expanded;
 
   const handleEditSection = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -42,10 +45,11 @@ export default function CategorySection({
   };
 
   const handleDragStart = (e: React.DragEvent) => {
+    if (isFilteredView) return;
     const header = e.currentTarget as HTMLElement;
     const section = header.parentElement;
     if (!section) return;
-    (e.currentTarget as HTMLElement).style.opacity = "0.4";
+    header.style.opacity = "0.4";
     section.classList.add("dragging-section");
     (window as any).__draggedSectionIndex = categoryIndex;
     (window as any).__draggedSectionElement = section;
@@ -74,15 +78,17 @@ export default function CategorySection({
   return (
     <div className="category-section" data-category-id={category.id}>
       <div
-        className="category-header"
-        draggable
+        className={`category-header${isFilteredView ? " is-static" : ""}`}
+        draggable={!isFilteredView}
         data-section-index={categoryIndex}
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
       >
-        <span className="section-drag-handle">
-          <i className="fas fa-grip-vertical"></i>
-        </span>
+        {!isFilteredView && (
+          <span className="section-drag-handle">
+            <i className="fas fa-grip-vertical"></i>
+          </span>
+        )}
         <div className="category-header-content">
           <span className="category-icon">{icon}</span>
           <h3 className="category-title">{displayName}</h3>
@@ -97,15 +103,22 @@ export default function CategorySection({
           <i className="fas fa-pen"></i>
         </button>
       </div>
-      <div className={`category-grid${hasOverflow && !expanded ? " collapsed" : ""}`} data-category-index={categoryIndex}>
-        {sites.map((site, idx) => (
-          <ShortcutCard
-            key={site.id || idx}
-            site={site}
-            categoryIndex={categoryIndex}
-            itemIndex={idx}
-          />
-        ))}
+      <div
+        className={`category-grid${isCollapsed ? " collapsed" : ""}${siteCount === 0 ? " is-empty" : ""}`}
+        data-category-index={categoryIndex}
+      >
+        {siteCount === 0 ? (
+          <p className="category-empty-hint">No shortcuts in this section yet.</p>
+        ) : (
+          sites.map((site, idx) => (
+            <ShortcutCard
+              key={site.id || idx}
+              site={site}
+              categoryIndex={categoryIndex}
+              itemIndex={idx}
+            />
+          ))
+        )}
       </div>
       {hasOverflow && (
         <button

@@ -48,7 +48,7 @@ export default function ShortcutCard({
 
   useEffect(() => { setMounted(true); }, []);
 
-  const delay = (categoryIndex * 0.2) + (Math.floor(itemIndex / 4) * 0.06) + ((itemIndex % 4) * 0.02);
+  const delay = Math.min(itemIndex, 12) * 0.015;
   const animationDelay = `${delay}s`;
 
   const handleLinkClick = (e: React.MouseEvent) => {
@@ -185,7 +185,7 @@ export default function ShortcutCard({
       >
         <div className="shortcut-icon">
           {showInitial ? (
-            <span style={{ fontSize: "24px", fontWeight: 600, color: "var(--text-color)" }}>
+            <span className="shortcut-icon-initial">
               {site.name.charAt(0).toUpperCase()}
             </span>
           ) : (
@@ -199,8 +199,8 @@ export default function ShortcutCard({
             />
           )}
         </div>
+        <span className="shortcut-name" title={site.name}>{site.name}</span>
       </a>
-      <span className="shortcut-name" title={site.name}>{site.name}</span>
       {mounted && createPortal(
         <div className="shortcut-menu-dropdown" ref={dropdownRef}>
           <button className="menu-option edit-option" onClick={handleEdit}>

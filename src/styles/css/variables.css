@@ -28,6 +28,7 @@
    so text INSIDE those glass panels must be white. Elements in solid-white modals/dropdowns
    keep their own explicit dark color rules and are unaffected. */
 body.wallpaper-active .widget,
+body.wallpaper-active .section-sidebar,
 body.wallpaper-active .category-section {
     --text-color: #ffffff;
     --card-border: rgba(255, 255, 255, 0.18);
