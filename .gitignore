@@ -29,3 +29,6 @@ tsconfig.tsbuildinfo
 extension/.output/
 extension/.wxt/
 extension/node_modules/
+
+#developer documents
+/dev-docs/
