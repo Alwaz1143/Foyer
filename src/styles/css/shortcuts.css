@@ -189,6 +189,14 @@ body.wallpaper-active .category-section .shortcut-icon {
     text-align: center;
 }
 
+.favorite-option {
+    color: #d97706;
+}
+
+.favorite-option:hover {
+    background: rgba(245, 158, 11, 0.12);
+}
+
 .edit-option {
     color: #4285F4;
 }

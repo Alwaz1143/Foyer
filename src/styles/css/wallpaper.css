@@ -77,6 +77,11 @@ body.wallpaper-active .sidebar-item.drag-over {
   border-color: var(--accent-primary);
 }
 
+body.wallpaper-active .favorites-bar.drag-over {
+  background: rgba(102, 126, 234, 0.22) !important;
+  border-color: var(--accent-primary) !important;
+}
+
 /* Photo Credit */
 .photo-credit {
   position: fixed;

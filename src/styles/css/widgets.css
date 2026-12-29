@@ -449,14 +449,220 @@
     gap: 12px;
 }
 
-.unified-search-widget {
+.search-center-stack {
     grid-column: 1 / -1;
     grid-row: 2;
     justify-self: center;
     align-self: center;
     max-width: 1000px;
     width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    position: relative;
     z-index: 3;
+}
+
+.unified-search-widget {
+    width: 100%;
+    max-width: 1000px;
+    z-index: 5;
+    position: relative;
+}
+
+/* ============================================
+   Favorites Bar — One-Row Quick Shortcuts
+   ============================================ */
+.favorites-bar {
+    width: 100%;
+    max-width: 1000px;
+    padding: 8px 14px;
+    border-radius: 20px;
+    gap: 0;
+    z-index: 2;
+    cursor: default;
+}
+
+.favorites-bar:hover {
+    transform: none;
+    box-shadow: 0 8px 32px var(--card-shadow);
+    border-color: var(--card-border);
+}
+
+.favorites-bar::before {
+    display: none;
+}
+
+.favorites-bar.drag-over {
+    border-color: var(--accent-primary) !important;
+    outline: 2px dashed var(--accent-primary);
+    outline-offset: -4px;
+    background: rgba(102, 126, 234, 0.1) !important;
+}
+
+body.drag-active .favorites-bar.is-empty {
+    outline: 2px dashed rgba(102, 126, 234, 0.5);
+    outline-offset: -4px;
+}
+
+.favorites-scroll {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-behavior: smooth;
+    min-height: 70px;
+    padding: 2px 0;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(128, 128, 128, 0.3) transparent;
+}
+
+.favorites-scroll::-webkit-scrollbar {
+    height: 5px;
+}
+
+.favorites-scroll::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.favorites-scroll::-webkit-scrollbar-thumb {
+    background: rgba(128, 128, 128, 0.3);
+    border-radius: 999px;
+}
+
+.favorites-scroll::-webkit-scrollbar-thumb:hover {
+    background: rgba(128, 128, 128, 0.5);
+}
+
+.favorites-empty {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--text-color);
+    opacity: 0.55;
+    user-select: none;
+    pointer-events: none;
+    text-align: center;
+}
+
+.favorites-empty i {
+    color: #f59e0b;
+    opacity: 0.85;
+}
+
+.favorite-item {
+    position: relative;
+    flex: 0 0 auto;
+    width: 68px;
+    height: 68px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 12px;
+    cursor: grab;
+    transition: transform 0.18s ease, opacity 0.18s ease;
+}
+
+.favorite-item:active {
+    cursor: grabbing;
+}
+
+.favorite-item:hover {
+    transform: translateY(-2px);
+}
+
+.favorite-item.dragging {
+    opacity: 0.4 !important;
+    cursor: grabbing;
+}
+
+.favorite-item.menu-open {
+    z-index: 1000;
+}
+
+.favorite-item.drop-before::before,
+.favorite-item.drop-after::after {
+    content: '';
+    position: absolute;
+    top: 6px;
+    bottom: 6px;
+    width: 3px;
+    border-radius: 3px;
+    background: var(--accent-primary);
+    pointer-events: none;
+}
+
+.favorite-item.drop-before::before {
+    left: -6px;
+}
+
+.favorite-item.drop-after::after {
+    right: -6px;
+}
+
+.favorite-link {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 5px;
+    width: 100%;
+    height: 100%;
+    padding: 2px;
+    text-decoration: none;
+}
+
+.favorite-item-icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+    background: var(--icon-bg);
+    border: 1px solid var(--card-border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+    overflow: hidden;
+    flex-shrink: 0;
+    transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+}
+
+.favorite-item:hover .favorite-item-icon {
+    border-color: var(--accent-primary);
+    background: var(--icon-bg-hover);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.16);
+}
+
+.favorite-item-icon img {
+    width: 26px;
+    height: 26px;
+    object-fit: contain;
+    pointer-events: none;
+}
+
+.favorite-item-initial {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text-color);
+    line-height: 1;
+}
+
+.favorite-item-name {
+    width: 64px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-color);
+    text-align: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    pointer-events: none;
+    line-height: 1.2;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
 }
 
 .widget-weather {

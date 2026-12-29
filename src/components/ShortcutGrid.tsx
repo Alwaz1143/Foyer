@@ -2,11 +2,24 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useCategories } from "@/contexts/CategoriesContext";
+import { showToast } from "@/lib/toast";
+import {
+  clearAllShortcutDragUI,
+  getActiveShortcutDrag,
+  setActiveShortcutDrag,
+} from "@/lib/shortcutDrag";
 import CategorySection from "./CategorySection";
 import SectionSidebar from "./SectionSidebar";
 
 export default function ShortcutGrid() {
-  const { categories, loading, moveSite, reorderCategories, deleteSite } = useCategories();
+  const {
+    categories,
+    loading,
+    moveSite,
+    reorderCategories,
+    deleteSite,
+    removeFavorite,
+  } = useCategories();
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>("all");
   const gridRef = useRef<HTMLElement>(null);
   const sectionsPaneRef = useRef<HTMLDivElement>(null);
@@ -58,16 +71,11 @@ export default function ShortcutGrid() {
     };
 
     const clearSiteDragArtifacts = () => {
-      if (draggedElement) {
-        draggedElement.classList.remove("dragging");
-        draggedElement.style.opacity = "";
-      }
-      document.body.classList.remove("drag-active");
-      container.querySelectorAll(".shortcut-item, .category-grid").forEach((el) => {
-        el.classList.remove("drag-over", "drop-hover");
-      });
-      clearSidebarIndicators();
-      if (placeholder?.parentNode) placeholder.parentNode.removeChild(placeholder);
+      draggedElement = null;
+      draggedCategoryIndex = null;
+      draggedItemIndex = null;
+      placeholder = null;
+      clearAllShortcutDragUI();
     };
 
     // ── Drag Start ────────────────────────────────────────────────────
@@ -94,12 +102,19 @@ export default function ShortcutGrid() {
       const item = target.closest<HTMLElement>(".shortcut-item[draggable]");
       if (!item || isSectionDrag() || draggedSidebarIndex !== null) return;
 
-      e.dataTransfer!.effectAllowed = "move";
+      e.dataTransfer!.effectAllowed = "copyMove";
       e.dataTransfer!.setData("text/plain", item.dataset.name ?? "");
 
       draggedElement = item;
       draggedCategoryIndex = parseInt(item.dataset.categoryIndex || "-1", 10);
       draggedItemIndex = parseInt(item.dataset.itemIndex || "-1", 10);
+      setActiveShortcutDrag({
+        source: "section",
+        siteId: item.dataset.siteId || "",
+        categoryIndex: draggedCategoryIndex,
+        itemIndex: draggedItemIndex,
+      });
+
       item.classList.add("dragging");
       document.body.classList.add("drag-active");
 
@@ -181,7 +196,14 @@ export default function ShortcutGrid() {
         return;
       }
 
-      if (!draggedElement || !placeholder) return;
+      const activeDrag = getActiveShortcutDrag();
+      if (!activeDrag) return;
+
+      if (!placeholder) {
+        placeholder = document.createElement("div");
+        placeholder.className = "shortcut-item placeholder";
+        placeholder.style.height = "48px";
+      }
 
       // Dragging a shortcut card over a sidebar category item to move across sections
       const sidebarTarget = target.closest<HTMLElement>(".sidebar-item[data-category-index]");
@@ -194,7 +216,10 @@ export default function ShortcutGrid() {
         clearSidebarIndicators();
 
         const targetCatIdx = parseInt(sidebarTarget.dataset.categoryIndex || "-1", 10);
-        if (targetCatIdx >= 0 && targetCatIdx !== draggedCategoryIndex) {
+        if (
+          targetCatIdx >= 0 &&
+          (activeDrag.source === "favorites" || targetCatIdx !== activeDrag.categoryIndex)
+        ) {
           sidebarTarget.classList.add("drag-over");
         }
         return;
@@ -202,11 +227,16 @@ export default function ShortcutGrid() {
 
       clearSidebarIndicators();
 
-      const targetGrid = target.closest<HTMLElement>(".category-grid");
+      const targetGrid =
+        target.closest<HTMLElement>(".category-grid") ??
+        (activeDrag.source === "favorites"
+          ? target.closest<HTMLElement>(".category-section")?.querySelector<HTMLElement>(".category-grid") ?? null
+          : null);
       if (!targetGrid) return;
 
       e.preventDefault();
       e.dataTransfer!.dropEffect = "move";
+      targetGrid.classList.add("drag-over");
 
       targetGrid.querySelectorAll(".shortcut-item.drop-hover").forEach((el) => el.classList.remove("drop-hover"));
 
@@ -227,7 +257,7 @@ export default function ShortcutGrid() {
     // ── Drag Enter / Leave (visual feedback on grids) ─────────────────
 
     const handleDragEnter = (e: DragEvent) => {
-      if (!draggedElement) return;
+      if (!getActiveShortcutDrag()) return;
       const grid = (e.target as HTMLElement).closest<HTMLElement>(".category-grid");
       if (grid) grid.classList.add("drag-over");
     };
@@ -291,7 +321,8 @@ export default function ShortcutGrid() {
         return;
       }
 
-      if (!draggedElement || draggedCategoryIndex === null || draggedItemIndex === null) return;
+      const activeDrag = getActiveShortcutDrag();
+      if (!activeDrag) return;
 
       // Drop shortcut card onto a sidebar category button
       const sidebarTarget = target.closest<HTMLElement>(".sidebar-item[data-category-index]");
@@ -299,38 +330,53 @@ export default function ShortcutGrid() {
         e.preventDefault();
         e.stopPropagation();
         const targetCatIdx = parseInt(sidebarTarget.dataset.categoryIndex || "-1", 10);
-        const fromCatIdx = draggedCategoryIndex;
-        const fromItemIdx = draggedItemIndex;
 
         clearSiteDragArtifacts();
-        draggedElement = null;
-        draggedCategoryIndex = null;
-        draggedItemIndex = null;
-        placeholder = null;
 
-        if (targetCatIdx >= 0 && targetCatIdx !== fromCatIdx) {
+        if (activeDrag.source === "favorites") {
+          removeFavorite(activeDrag.siteId);
+          if (targetCatIdx >= 0 && targetCatIdx !== activeDrag.categoryIndex) {
+            const targetLen = categories[targetCatIdx]?.websites?.length ?? 0;
+            moveSite(activeDrag.categoryIndex, activeDrag.itemIndex, targetCatIdx, targetLen);
+          }
+          showToast("Removed from favourites");
+        } else if (targetCatIdx >= 0 && targetCatIdx !== activeDrag.categoryIndex) {
           const targetLen = categories[targetCatIdx]?.websites?.length ?? 0;
-          moveSite(fromCatIdx, fromItemIdx, targetCatIdx, targetLen);
+          moveSite(activeDrag.categoryIndex, activeDrag.itemIndex, targetCatIdx, targetLen);
         }
         return;
       }
 
-      const targetGrid = target.closest<HTMLElement>(".category-grid");
+      const targetGrid =
+        target.closest<HTMLElement>(".category-grid") ??
+        (activeDrag.source === "favorites"
+          ? target.closest<HTMLElement>(".category-section")?.querySelector<HTMLElement>(".category-grid") ?? null
+          : null);
       if (!targetGrid) return;
 
       e.preventDefault();
       e.stopPropagation();
 
       const dropCatIdx = parseInt(targetGrid.dataset.categoryIndex || "-1", 10);
-      const dropItemIdx = computeDropIndex(targetGrid, placeholder);
+      const dropItemIdx = placeholder?.parentNode === targetGrid
+        ? computeDropIndex(targetGrid, placeholder)
+        : (categories[dropCatIdx]?.websites?.length ?? 0);
 
       clearSiteDragArtifacts();
-      moveSite(draggedCategoryIndex, draggedItemIndex, dropCatIdx, dropItemIdx);
 
-      draggedElement = null;
-      draggedCategoryIndex = null;
-      draggedItemIndex = null;
-      placeholder = null;
+      if (activeDrag.source === "favorites") {
+        removeFavorite(activeDrag.siteId);
+        if (
+          dropCatIdx >= 0 &&
+          (dropCatIdx !== activeDrag.categoryIndex ||
+            (dropItemIdx !== activeDrag.itemIndex && dropItemIdx !== activeDrag.itemIndex + 1))
+        ) {
+          moveSite(activeDrag.categoryIndex, activeDrag.itemIndex, dropCatIdx, dropItemIdx);
+        }
+        showToast("Removed from favourites");
+      } else if (dropCatIdx >= 0) {
+        moveSite(activeDrag.categoryIndex, activeDrag.itemIndex, dropCatIdx, dropItemIdx);
+      }
     };
 
     // ── Drag End ──────────────────────────────────────────────────────
@@ -348,10 +394,13 @@ export default function ShortcutGrid() {
 
       if (isSectionDrag()) return;
       clearSiteDragArtifacts();
-      draggedElement = null;
-      draggedCategoryIndex = null;
-      draggedItemIndex = null;
-      placeholder = null;
+    };
+
+    // Also clean up if a FavoritesBar drag cancels outside #shortcutsGrid
+    const handleWindowDragEnd = () => {
+      if (getActiveShortcutDrag()?.source === "favorites") {
+        clearSiteDragArtifacts();
+      }
     };
 
     container.addEventListener("dragstart", handleDragStart);
@@ -360,6 +409,7 @@ export default function ShortcutGrid() {
     container.addEventListener("dragleave", handleDragLeave);
     container.addEventListener("drop", handleDrop);
     container.addEventListener("dragend", handleDragEnd);
+    window.addEventListener("dragend", handleWindowDragEnd);
 
     return () => {
       container.removeEventListener("dragstart", handleDragStart);
@@ -368,8 +418,9 @@ export default function ShortcutGrid() {
       container.removeEventListener("dragleave", handleDragLeave);
       container.removeEventListener("drop", handleDrop);
       container.removeEventListener("dragend", handleDragEnd);
+      window.removeEventListener("dragend", handleWindowDragEnd);
     };
-  }, [moveSite, reorderCategories, categories]);
+  }, [moveSite, reorderCategories, categories, removeFavorite]);
 
   if (loading) {
     return (

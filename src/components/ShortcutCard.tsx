@@ -3,16 +3,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Website } from "@/lib/types";
-
-const FALLBACKS: ((domain: string, url: string) => string)[] = [
-  (domain) => `https://www.google.com/s2/favicons?domain=${domain}&sz=64`,
-  (domain) => `https://logo.clearbit.com/${domain}`,
-  (domain) => `https://icons.duckduckgo.com/ip3/${domain}.ico`,
-  (domain) => `https://api.faviconkit.com/${domain}/128`,
-  (_domain, url) => {
-    try { return new URL(url).origin + "/favicon.ico"; } catch { return ""; }
-  },
-];
+import { useCategories } from "@/contexts/CategoriesContext";
+import { showToast } from "@/lib/toast";
+import {
+  closeShortcutContextMenus,
+  FAVICON_FALLBACKS,
+  openEditSiteModal,
+  showContextMenuAt,
+} from "@/lib/shortcutHelpers";
 
 export default function ShortcutCard({
   site,
@@ -23,6 +21,9 @@ export default function ShortcutCard({
   categoryIndex: number;
   itemIndex: number;
 }) {
+  const { favorites, toggleFavorite } = useCategories();
+  const isFavorite = site.id ? favorites.includes(site.id) : false;
+
   const [fallbackIdx, setFallbackIdx] = useState(0);
   const imgRef = useRef<HTMLImageElement>(null);
   const [showInitial, setShowInitial] = useState(false);
@@ -31,78 +32,64 @@ export default function ShortcutCard({
   const dropdownRef = useRef<HTMLDivElement>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressTriggeredRef = useRef(false);
+
+  useEffect(() => {
+    setFallbackIdx(0);
+    setShowInitial(false);
+  }, [site.url, site.domain, site.customIcon]);
 
   const getSrc = useCallback(() => {
     if (site.customIcon) return site.customIcon;
     if (showInitial) return "";
-    return FALLBACKS[fallbackIdx](site.domain, site.url);
+    return FAVICON_FALLBACKS[fallbackIdx](site.domain, site.url);
   }, [site.customIcon, site.domain, site.url, fallbackIdx, showInitial]);
 
   const handleError = useCallback(() => {
-    if (fallbackIdx < 4) {
+    if (fallbackIdx < FAVICON_FALLBACKS.length - 1) {
       setFallbackIdx((i) => i + 1);
     } else {
       setShowInitial(true);
     }
   }, [fallbackIdx]);
 
-  useEffect(() => { setMounted(true); }, []);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   const delay = Math.min(itemIndex, 12) * 0.015;
   const animationDelay = `${delay}s`;
 
   const handleLinkClick = (e: React.MouseEvent) => {
     const parent = (e.currentTarget as HTMLElement).closest(".shortcut-item");
-    if (parent?.classList.contains("dragging")) {
+    if (longPressTriggeredRef.current || parent?.classList.contains("dragging")) {
       e.preventDefault();
+      longPressTriggeredRef.current = false;
     }
-  };
-
-  const showMenuAt = (x: number, y: number) => {
-    document.querySelectorAll(".shortcut-menu-dropdown.show").forEach((m) => m.classList.remove("show"));
-    document.querySelectorAll(".shortcut-item.menu-open").forEach((m) => m.classList.remove("menu-open"));
-
-    const dropdown = dropdownRef.current;
-    if (!dropdown) return;
-
-    const ddWidth = dropdown.offsetWidth;
-    const ddHeight = dropdown.offsetHeight;
-
-    let top = y + 4;
-    let left = x + 4;
-
-    const margin = 10;
-    if (left + ddWidth > window.innerWidth - margin) {
-      left = window.innerWidth - ddWidth - margin;
-    }
-    if (left < margin) left = margin;
-    if (top + ddHeight > window.innerHeight - margin) {
-      top = y - ddHeight - 4;
-    }
-    if (top < margin) top = margin;
-
-    dropdown.style.top = top + "px";
-    dropdown.style.left = left + "px";
-
-    dropdown.classList.add("show");
-    itemRef.current?.classList.add("menu-open");
   };
 
   const handleContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    showMenuAt(e.clientX, e.clientY);
+    showContextMenuAt(dropdownRef.current, itemRef.current, e.clientX, e.clientY);
   };
 
   const handleTouchStart = (e: React.TouchEvent) => {
     if ((e.target as HTMLElement).closest(".shortcut-menu-dropdown")) return;
+    longPressTriggeredRef.current = false;
     touchStartRef.current = {
       x: e.touches[0].clientX,
       y: e.touches[0].clientY,
     };
     longPressTimerRef.current = setTimeout(() => {
       if (touchStartRef.current) {
-        showMenuAt(touchStartRef.current.x, touchStartRef.current.y);
+        longPressTriggeredRef.current = true;
+        showContextMenuAt(
+          dropdownRef.current,
+          itemRef.current,
+          touchStartRef.current.x,
+          touchStartRef.current.y
+        );
         touchStartRef.current = null;
       }
       longPressTimerRef.current = null;
@@ -125,44 +112,39 @@ export default function ShortcutCard({
     touchStartRef.current = null;
   };
 
+  const handleToggleFavorite = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    closeShortcutContextMenus();
+    if (!site.id) return;
+    const added = toggleFavorite(site.id);
+    showToast(
+      added
+        ? `"${site.name}" added to favourites`
+        : `"${site.name}" removed from favourites`
+    );
+  };
+
   const handleEdit = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    closeDropdown();
-    const editModal = document.getElementById("editSiteModal");
-    if (!editModal) return;
-    const nameInput = document.getElementById("editSiteName") as HTMLInputElement | null;
-    const urlInput = document.getElementById("editSiteUrl") as HTMLInputElement | null;
-    const catSelect = document.getElementById("editSiteCategory") as HTMLSelectElement | null;
-    if (nameInput) nameInput.value = site.name;
-    if (urlInput) urlInput.value = site.url;
-    if (catSelect) {
-      const cats = (window as any).__categories;
-      if (cats?.[categoryIndex]) catSelect.value = cats[categoryIndex].id;
-    }
-    (window as any).__editingCategoryIndex = categoryIndex;
-    (window as any).__editingItemIndex = itemIndex;
-    editModal.style.display = "flex";
-    nameInput?.focus();
+    closeShortcutContextMenus();
+    openEditSiteModal(site, categoryIndex, itemIndex);
   };
 
   const handleDelete = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    closeDropdown();
+    closeShortcutContextMenus();
     if (confirm(`Remove "${site.name}" from shortcuts?`)) {
       (window as any).__deleteSite?.(categoryIndex, itemIndex);
     }
   };
 
-  const closeDropdown = () => {
-    document.querySelectorAll(".shortcut-menu-dropdown.show").forEach((m) => m.classList.remove("show"));
-    document.querySelectorAll(".shortcut-item.menu-open").forEach((m) => m.classList.remove("menu-open"));
-  };
-
   return (
     <div
       className="shortcut-item"
+      data-site-id={site.id}
       data-name={site.name}
       data-category-index={categoryIndex}
       data-item-index={itemIndex}
@@ -203,6 +185,10 @@ export default function ShortcutCard({
       </a>
       {mounted && createPortal(
         <div className="shortcut-menu-dropdown" ref={dropdownRef}>
+          <button className="menu-option favorite-option" onClick={handleToggleFavorite}>
+            <i className={`${isFavorite ? "fas" : "far"} fa-star`}></i>
+            <span>{isFavorite ? "Remove from Favourites" : "Add to Favourites"}</span>
+          </button>
           <button className="menu-option edit-option" onClick={handleEdit}>
             <i className="fas fa-edit"></i><span>Edit</span>
           </button>

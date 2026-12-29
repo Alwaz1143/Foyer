@@ -16,13 +16,13 @@ export function useFirestoreSync() {
   // If false, syncNow will read Firestore first before writing (hydrate-on-first-sync).
   const hydratedRef = useRef<boolean>(false);
 
-  const scheduleSync = useCallback((categories: Category[]) => {
+  const scheduleSync = useCallback((categories: Category[], favorites?: string[]) => {
     if (!user) return;
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
-    timeoutRef.current = setTimeout(() => syncNow(categories), 2000);
+    timeoutRef.current = setTimeout(() => syncNow(categories, favorites), 2000);
   }, [user]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const syncNow = useCallback(async (categories: Category[]) => {
+  const syncNow = useCallback(async (categories: Category[], favorites?: string[]) => {
     if (!user) return;
     const uid = user.uid;
 
@@ -109,7 +109,7 @@ export function useFirestoreSync() {
         try { weatherLocation = JSON.parse(weatherLocationRaw); } catch { /* ignore */ }
       }
 
-      batch.set(doc(db, "users", uid), {
+      const userPayload: Record<string, unknown> = {
         settings: {
           wallpaperEnabled: getLocal("wallpaperEnabled") !== "false",
           selectedSearchEngine: getLocal("selectedSearchEngine") || "google",
@@ -119,7 +119,12 @@ export function useFirestoreSync() {
           widgets,
           weatherLocation,
         },
-      }, { merge: true });
+      };
+      if (favorites !== undefined) {
+        userPayload.favorites = favorites;
+      }
+
+      batch.set(doc(db, "users", uid), userPayload, { merge: true });
 
       await batch.commit();
       knownCatIds.current = currentCatIds;
@@ -128,9 +133,9 @@ export function useFirestoreSync() {
     }
   }, [user]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const forceSync = useCallback(async (categories: Category[]) => {
+  const forceSync = useCallback(async (categories: Category[], favorites?: string[]) => {
     if (timeoutRef.current) { clearTimeout(timeoutRef.current); timeoutRef.current = null; }
-    await syncNow(categories);
+    await syncNow(categories, favorites);
   }, [syncNow]);
 
   const initKnownIds = useCallback((categories: Category[]) => {

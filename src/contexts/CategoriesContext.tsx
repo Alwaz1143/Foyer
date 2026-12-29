@@ -3,7 +3,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { db } from "@/lib/firebase";
-import { doc, collection as fsCollection, getDocs } from "firebase/firestore";
+import { doc, collection as fsCollection, getDoc, getDocs } from "firebase/firestore";
 import { useFirestoreSync } from "@/hooks/useFirestoreSync";
 import { defaultCategories } from "@/lib/defaults";
 import { generateSiteId, generateCategoryId, getRootDomain } from "@/lib/utils";
@@ -15,6 +15,7 @@ import type { ClassificationResult } from "@/lib/classifySite";
 
 interface CategoriesContextValue {
   categories: Category[];
+  favorites: string[];
   loading: boolean;
   addSite: (name: string, url: string, categoryId: string, customIcon?: string) => void;
   editSite: (catIndex: number, siteIndex: number, updates: Partial<Website>) => void;
@@ -25,6 +26,10 @@ interface CategoriesContextValue {
   deleteCategory: (catIndex: number) => void;
   reorderCategories: (fromIdx: number, toIdx: number) => void;
   replaceAll: (newCategories: Category[]) => void;
+  addFavorite: (siteId: string, insertIndex?: number) => boolean;
+  removeFavorite: (siteId: string) => void;
+  toggleFavorite: (siteId: string) => boolean;
+  reorderFavorites: (fromIdx: number, toIdx: number) => void;
   importBookmarks: (
     bookmarks: ParsedBookmark[],
     opts?: { autoCreateCategories?: boolean; categoryOverrides?: Record<string, string>; autoImportHighConfidence?: boolean }
@@ -33,9 +38,52 @@ interface CategoriesContextValue {
 
 const CategoriesContext = createContext<CategoriesContextValue | null>(null);
 
+function ensureSiteIds(cats: Category[]): { categories: Category[]; changed: boolean } {
+  let changed = false;
+  const normalized = cats.map((cat) => {
+    const sites = (cat.websites || []).map((site) => {
+      if (site.id && site.id.trim()) return site;
+      changed = true;
+      return { ...site, id: generateSiteId() };
+    });
+    return { ...cat, websites: sites };
+  });
+  return { categories: normalized, changed };
+}
+
+function pruneFavoriteIds(favIds: string[], cats: Category[]): string[] {
+  const validIds = new Set<string>();
+  for (const cat of cats) {
+    for (const site of cat.websites) {
+      if (site.id) validIds.add(site.id);
+    }
+  }
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const id of favIds) {
+    if (validIds.has(id) && !seen.has(id)) {
+      seen.add(id);
+      result.push(id);
+    }
+  }
+  return result;
+}
+
+function parseStoredFavorites(raw: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter((id): id is string => typeof id === "string" && id.length > 0);
+    }
+  } catch { /* ignore */ }
+  return [];
+}
+
 export function CategoriesProvider({ children }: { children: ReactNode }) {
   const { user, loading: authLoading } = useAuth();
   const [categories, setCategories] = useState<Category[]>([]);
+  const [favorites, setFavorites] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const { scheduleSync, forceSync, initKnownIds } = useFirestoreSync();
 
@@ -44,6 +92,8 @@ export function CategoriesProvider({ children }: { children: ReactNode }) {
   uidRef.current = user?.uid || null;
   const categoriesRef = useRef<Category[]>(categories);
   categoriesRef.current = categories;
+  const favoritesRef = useRef<string[]>(favorites);
+  favoritesRef.current = favorites;
 
   // Unified loading effect — gated on auth resolution to avoid stale-key reads and double-renders.
   // Uses a `cancelled` flag so stale async Firestore responses can't race after user changes.
@@ -56,22 +106,33 @@ export function CategoriesProvider({ children }: { children: ReactNode }) {
 
     if (!user) {
       // ── Unauthenticated path ─────────────────────────────────────────────
-      // Read from the anonymous-scoped key (or legacy bare key).
       const key = foyerKey("categories", null);
+      const favKey = foyerKey("favorites", null);
       const local = localStorage.getItem(key) || localStorage.getItem("categories");
+      let initialCats: Category[] = [];
       if (local) {
         try {
           const parsed = JSON.parse(local);
           if (Array.isArray(parsed)) {
-            parsed.forEach((c: any) => { if (!c.websites) c.websites = []; });
-            if (!cancelled) setCategories(parsed);
+            const { categories: withIds, changed } = ensureSiteIds(parsed);
+            initialCats = withIds;
+            if (changed) localStorage.setItem(key, JSON.stringify(withIds));
           }
         } catch { /* ignore parse errors */ }
       } else {
-        // First-ever visit — seed with defaults
-        if (!cancelled) setCategories(JSON.parse(JSON.stringify(defaultCategories)));
+        const seeded = JSON.parse(JSON.stringify(defaultCategories)) as Category[];
+        initialCats = ensureSiteIds(seeded).categories;
+        localStorage.setItem(key, JSON.stringify(initialCats));
       }
-      if (!cancelled) setLoading(false);
+      const initialFavs = pruneFavoriteIds(
+        parseStoredFavorites(localStorage.getItem(favKey)),
+        initialCats
+      );
+      if (!cancelled) {
+        setCategories(initialCats);
+        setFavorites(initialFavs);
+        setLoading(false);
+      }
       return;
     }
 
@@ -81,30 +142,42 @@ export function CategoriesProvider({ children }: { children: ReactNode }) {
     // Clear state when the logged-in user changes
     if (prevUidRef.current !== null && prevUidRef.current !== uid) {
       setCategories([]);
+      setFavorites([]);
       setLoading(true);
     }
     prevUidRef.current = uid;
 
     const catKey = foyerKey("categories", uid);
+    const favKey = foyerKey("favorites", uid);
 
     // ── Instant paint from localStorage ─────────────────────────────────────
-    // Show cached data immediately so the dashboard renders without waiting
-    // for Firestore network round-trips.
     const cached = localStorage.getItem(catKey);
+    const cachedFavs = parseStoredFavorites(localStorage.getItem(favKey));
     if (cached) {
       try {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed)) {
-          parsed.forEach((c: any) => { if (!c.websites) c.websites = []; });
-          if (!cancelled) setCategories(parsed);
+          const { categories: withIds } = ensureSiteIds(parsed);
+          if (!cancelled) {
+            setCategories(withIds);
+            setFavorites(pruneFavoriteIds(cachedFavs, withIds));
+          }
         }
       } catch { /* ignore */ }
     }
 
     (async () => {
       try {
-        const catsSnap = await getDocs(fsCollection(db, "users", uid, "categories"));
+        const [catsSnap, userSnap] = await Promise.all([
+          getDocs(fsCollection(db, "users", uid, "categories")),
+          getDoc(doc(db, "users", uid)),
+        ]);
         if (cancelled) return;
+
+        const remoteFavsRaw = userSnap.exists() ? userSnap.data()?.favorites : undefined;
+        const remoteFavs = Array.isArray(remoteFavsRaw)
+          ? remoteFavsRaw.filter((id): id is string => typeof id === "string" && id.length > 0)
+          : null;
 
         if (!catsSnap.empty) {
           const sortedCats = catsSnap.docs
@@ -112,8 +185,6 @@ export function CategoriesProvider({ children }: { children: ReactNode }) {
             .map((d) => ({ id: d.id, name: d.data().name, icon: d.data().icon }));
 
           // ── Parallel fetch all websites ───────────────────────────────────
-          // Fire all subcollection queries simultaneously instead of N+1
-          // sequential round-trips.
           const sitesResults = await Promise.all(
             sortedCats.map((cat) =>
               getDocs(fsCollection(db, "users", uid, "categories", cat.id, "websites"))
@@ -130,10 +201,6 @@ export function CategoriesProvider({ children }: { children: ReactNode }) {
           });
 
           // ── Dedup pass ──────────────────────────────────────────────────
-          // Firestore may have accumulated duplicate sites (same URL in the
-          // same category) from past bad syncs. Deduplicate by URL, keeping
-          // the entry with the lowest orderIndex (i.e. first in the sorted
-          // list). If any dupes are found, write the cleaned data back.
           let dedupNeeded = false;
           const deduped = loaded.map((cat) => {
             const seen = new Map<string, Website>();
@@ -148,46 +215,52 @@ export function CategoriesProvider({ children }: { children: ReactNode }) {
             return { ...cat, websites: Array.from(seen.values()) };
           });
 
+          const resolvedFavs = pruneFavoriteIds(remoteFavs ?? cachedFavs, deduped);
+
           if (cancelled) return;
           setCategories(deduped);
+          setFavorites(resolvedFavs);
           localStorage.setItem(catKey, JSON.stringify(deduped));
+          localStorage.setItem(favKey, JSON.stringify(resolvedFavs));
           initKnownIds(deduped);
           if (dedupNeeded) {
             console.info("Foyer: deduplicated sites detected and cleaned.");
-            await forceSync(deduped);
+            await forceSync(deduped, resolvedFavs);
           }
         } else {
-          // Firestore returned empty — could be a transient issue.
-          // Check localStorage first before assuming this is a new user.
+          // Firestore returned empty — check localStorage first
           const sentinelKey = foyerKey("defaultsSeeded", uid);
           const local = localStorage.getItem(catKey);
           if (local) {
             try {
               const parsed = JSON.parse(local);
               if (Array.isArray(parsed) && parsed.length > 0) {
-                parsed.forEach((c: any) => { if (!c.websites) c.websites = []; });
+                const { categories: withIds } = ensureSiteIds(parsed);
+                const resolvedFavs = pruneFavoriteIds(remoteFavs ?? cachedFavs, withIds);
                 if (cancelled) return;
-                setCategories(parsed);
-                localStorage.setItem(catKey, JSON.stringify(parsed));
-                initKnownIds(parsed);
-                await forceSync(parsed);
+                setCategories(withIds);
+                setFavorites(resolvedFavs);
+                localStorage.setItem(catKey, JSON.stringify(withIds));
+                localStorage.setItem(favKey, JSON.stringify(resolvedFavs));
+                initKnownIds(withIds);
+                await forceSync(withIds, resolvedFavs);
                 return;
               }
             } catch { /* ignore parse */ }
           }
-          // Only seed defaults if no sentinel exists (prevents re-seeding
-          // after a previous seed on a different device or cleared cache).
           if (localStorage.getItem(sentinelKey) === "true") return;
-          const data: Category[] = JSON.parse(JSON.stringify(defaultCategories));
-          data.forEach((c) => c.websites.forEach((s) => { if (!s.id) s.id = generateSiteId(); }));
+          const data: Category[] = ensureSiteIds(JSON.parse(JSON.stringify(defaultCategories))).categories;
+          const resolvedFavs = pruneFavoriteIds(remoteFavs ?? cachedFavs, data);
           if (cancelled) return;
           setCategories(data);
+          setFavorites(resolvedFavs);
           if (!localStorage.getItem(catKey)) {
             localStorage.setItem(catKey, JSON.stringify(data));
           }
+          localStorage.setItem(favKey, JSON.stringify(resolvedFavs));
           localStorage.setItem(sentinelKey, "true");
           initKnownIds(data);
-          await forceSync(data);
+          await forceSync(data, resolvedFavs);
         }
       } catch (err) {
         console.error("Firestore load failed, falling back to localStorage:", err);
@@ -195,11 +268,20 @@ export function CategoriesProvider({ children }: { children: ReactNode }) {
         const sentinelKey = foyerKey("defaultsSeeded", uid);
         const local = localStorage.getItem(catKey) || localStorage.getItem("categories");
         if (local) {
-          try { setCategories(JSON.parse(local)); } catch { /* ignore */ }
+          try {
+            const parsed = JSON.parse(local);
+            if (Array.isArray(parsed)) {
+              const { categories: withIds } = ensureSiteIds(parsed);
+              setCategories(withIds);
+              setFavorites(pruneFavoriteIds(cachedFavs, withIds));
+            }
+          } catch { /* ignore */ }
         } else if (!localStorage.getItem(sentinelKey)) {
-          setCategories(JSON.parse(JSON.stringify(defaultCategories)));
+          const seeded = ensureSiteIds(JSON.parse(JSON.stringify(defaultCategories))).categories;
+          setCategories(seeded);
+          setFavorites([]);
           if (!localStorage.getItem(catKey)) {
-            localStorage.setItem(catKey, JSON.stringify(JSON.parse(JSON.stringify(defaultCategories))));
+            localStorage.setItem(catKey, JSON.stringify(seeded));
           }
           localStorage.setItem(sentinelKey, "true");
         }
@@ -210,6 +292,12 @@ export function CategoriesProvider({ children }: { children: ReactNode }) {
     return () => { cancelled = true; };
   }, [user, authLoading]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const persistFavorites = useCallback((nextFavs: string[], cats: Category[]) => {
+    setFavorites(nextFavs);
+    localStorage.setItem(foyerKey("favorites", uidRef.current), JSON.stringify(nextFavs));
+    scheduleSync(cats, nextFavs);
+  }, [scheduleSync]);
+
   const addSite = useCallback((name: string, url: string, categoryId: string, customIcon?: string) => {
     const prev = categoriesRef.current;
     const next = prev.map((c) => ({ ...c, websites: [...c.websites] }));
@@ -219,7 +307,7 @@ export function CategoriesProvider({ children }: { children: ReactNode }) {
     cat.websites.push({ id: generateSiteId(), name, url, domain, customIcon: customIcon || "" });
     setCategories(next);
     localStorage.setItem(foyerKey("categories", uidRef.current), JSON.stringify(next));
-    scheduleSync(next);
+    scheduleSync(next, favoritesRef.current);
   }, [scheduleSync]);
 
   const editSite = useCallback((catIndex: number, siteIndex: number, updates: Partial<Website>) => {
@@ -228,27 +316,35 @@ export function CategoriesProvider({ children }: { children: ReactNode }) {
     Object.assign(next[catIndex].websites[siteIndex], updates);
     setCategories(next);
     localStorage.setItem(foyerKey("categories", uidRef.current), JSON.stringify(next));
-    scheduleSync(next);
+    scheduleSync(next, favoritesRef.current);
   }, [scheduleSync]);
 
   const deleteSite = useCallback((catIndex: number, siteIndex: number) => {
     const prev = categoriesRef.current;
     const next = prev.map((c) => ({ ...c, websites: [...c.websites] }));
-    next[catIndex].websites.splice(siteIndex, 1);
+    const [removed] = next[catIndex].websites.splice(siteIndex, 1);
     setCategories(next);
     localStorage.setItem(foyerKey("categories", uidRef.current), JSON.stringify(next));
-    scheduleSync(next);
+
+    let nextFavs = favoritesRef.current;
+    if (removed?.id && nextFavs.includes(removed.id)) {
+      nextFavs = nextFavs.filter((id) => id !== removed.id);
+      setFavorites(nextFavs);
+      localStorage.setItem(foyerKey("favorites", uidRef.current), JSON.stringify(nextFavs));
+    }
+    scheduleSync(next, nextFavs);
   }, [scheduleSync]);
 
   const moveSite = useCallback((fromCatIdx: number, fromSiteIdx: number, toCatIdx: number, toSiteIdx: number) => {
     const prev = categoriesRef.current;
     const next = prev.map((c) => ({ ...c, websites: [...c.websites] }));
     const [site] = next[fromCatIdx].websites.splice(fromSiteIdx, 1);
+    if (!site) return;
     const adjustedIdx = fromCatIdx === toCatIdx && fromSiteIdx < toSiteIdx ? toSiteIdx - 1 : toSiteIdx;
     next[toCatIdx].websites.splice(adjustedIdx, 0, site);
     setCategories(next);
     localStorage.setItem(foyerKey("categories", uidRef.current), JSON.stringify(next));
-    scheduleSync(next);
+    scheduleSync(next, favoritesRef.current);
   }, [scheduleSync]);
 
   const addCategory = useCallback((name: string, icon: string) => {
@@ -258,7 +354,7 @@ export function CategoriesProvider({ children }: { children: ReactNode }) {
     const next = [...prev, newCat];
     setCategories(next);
     localStorage.setItem(foyerKey("categories", uidRef.current), JSON.stringify(next));
-    scheduleSync(next);
+    scheduleSync(next, favoritesRef.current);
   }, [scheduleSync]);
 
   const editCategory = useCallback((catIndex: number, name: string, icon: string) => {
@@ -267,7 +363,7 @@ export function CategoriesProvider({ children }: { children: ReactNode }) {
     next[catIndex] = { ...next[catIndex], name, icon };
     setCategories(next);
     localStorage.setItem(foyerKey("categories", uidRef.current), JSON.stringify(next));
-    scheduleSync(next);
+    scheduleSync(next, favoritesRef.current);
   }, [scheduleSync]);
 
   const deleteCategory = useCallback((catIndex: number) => {
@@ -275,7 +371,11 @@ export function CategoriesProvider({ children }: { children: ReactNode }) {
     const next = prev.filter((_, i) => i !== catIndex);
     setCategories(next);
     localStorage.setItem(foyerKey("categories", uidRef.current), JSON.stringify(next));
-    scheduleSync(next);
+
+    const nextFavs = pruneFavoriteIds(favoritesRef.current, next);
+    setFavorites(nextFavs);
+    localStorage.setItem(foyerKey("favorites", uidRef.current), JSON.stringify(nextFavs));
+    scheduleSync(next, nextFavs);
   }, [scheduleSync]);
 
   const reorderCategories = useCallback((fromIdx: number, toIdx: number) => {
@@ -285,14 +385,69 @@ export function CategoriesProvider({ children }: { children: ReactNode }) {
     next.splice(toIdx, 0, moved);
     setCategories(next);
     localStorage.setItem(foyerKey("categories", uidRef.current), JSON.stringify(next));
-    scheduleSync(next);
+    scheduleSync(next, favoritesRef.current);
   }, [scheduleSync]);
 
   const replaceAll = useCallback((newCats: Category[]) => {
-    setCategories(newCats);
-    localStorage.setItem(foyerKey("categories", uidRef.current), JSON.stringify(newCats));
-    forceSync(newCats);
+    const { categories: withIds } = ensureSiteIds(newCats);
+    const nextFavs = pruneFavoriteIds(favoritesRef.current, withIds);
+    setCategories(withIds);
+    setFavorites(nextFavs);
+    localStorage.setItem(foyerKey("categories", uidRef.current), JSON.stringify(withIds));
+    localStorage.setItem(foyerKey("favorites", uidRef.current), JSON.stringify(nextFavs));
+    forceSync(withIds, nextFavs);
   }, [forceSync]);
+
+  const addFavorite = useCallback((siteId: string, insertIndex?: number): boolean => {
+    if (!siteId) return false;
+    const prev = favoritesRef.current;
+    const existingIdx = prev.indexOf(siteId);
+    const next = [...prev];
+
+    if (existingIdx >= 0) {
+      if (insertIndex === undefined) return false;
+      next.splice(existingIdx, 1);
+      const adjusted = existingIdx < insertIndex ? insertIndex - 1 : insertIndex;
+      next.splice(Math.max(0, Math.min(adjusted, next.length)), 0, siteId);
+      persistFavorites(next, categoriesRef.current);
+      return false;
+    }
+
+    if (insertIndex !== undefined) {
+      next.splice(Math.max(0, Math.min(insertIndex, next.length)), 0, siteId);
+    } else {
+      next.push(siteId);
+    }
+    persistFavorites(next, categoriesRef.current);
+    return true;
+  }, [persistFavorites]);
+
+  const removeFavorite = useCallback((siteId: string) => {
+    const prev = favoritesRef.current;
+    if (!prev.includes(siteId)) return;
+    const next = prev.filter((id) => id !== siteId);
+    persistFavorites(next, categoriesRef.current);
+  }, [persistFavorites]);
+
+  const toggleFavorite = useCallback((siteId: string): boolean => {
+    const prev = favoritesRef.current;
+    if (prev.includes(siteId)) {
+      persistFavorites(prev.filter((id) => id !== siteId), categoriesRef.current);
+      return false;
+    }
+    persistFavorites([...prev, siteId], categoriesRef.current);
+    return true;
+  }, [persistFavorites]);
+
+  const reorderFavorites = useCallback((fromIdx: number, toIdx: number) => {
+    const prev = favoritesRef.current;
+    if (fromIdx < 0 || fromIdx >= prev.length) return;
+    const next = [...prev];
+    const [moved] = next.splice(fromIdx, 1);
+    const adjustedIdx = fromIdx < toIdx ? toIdx - 1 : toIdx;
+    next.splice(Math.max(0, Math.min(adjustedIdx, next.length)), 0, moved);
+    persistFavorites(next, categoriesRef.current);
+  }, [persistFavorites]);
 
   const importBookmarks = useCallback((
     bookmarks: ParsedBookmark[],
@@ -321,7 +476,6 @@ export function CategoriesProvider({ children }: { children: ReactNode }) {
         continue;
       }
 
-      // Check user override from preview dropdown
       const overrideCategoryId = overrides[normalUrl];
       if (overrideCategoryId) {
         const cat = next.find((c) => c.id === overrideCategoryId);
@@ -342,7 +496,6 @@ export function CategoriesProvider({ children }: { children: ReactNode }) {
 
       const classification = classifySite(bookmark.title, bookmark.url, next, bookmark.folder);
 
-      // Staged import: only auto-import high-confidence matches
       if (highConfidenceOnly && classification.confidence !== "high") {
         result.pending.push({ bookmark, classification });
         continue;
@@ -384,13 +537,10 @@ export function CategoriesProvider({ children }: { children: ReactNode }) {
       }
     }
 
-    // When autoCreate is ON, handle remaining uncategorized bookmarks
     if (autoCreate && result.uncategorized.length > 0) {
       const existingIds = new Set(next.map((c) => c.id));
       const stillUncategorized: ParsedBookmark[] = [];
 
-      // Pass 1: Group by browser folder name (catches any bookmarks with folders that
-      // weren't matched by classifySite's folder-first pipeline)
       const folderMap = new Map<string, ParsedBookmark[]>();
       for (const b of result.uncategorized) {
         const key = b.folder || "";
@@ -398,7 +548,6 @@ export function CategoriesProvider({ children }: { children: ReactNode }) {
         folderMap.get(key)!.push(b);
       }
 
-      // Create a category for each folder group with ≥2 bookmarks
       for (const [folder, folderBookmarks] of folderMap) {
         if (!folder) {
           stillUncategorized.push(...folderBookmarks);
@@ -428,7 +577,6 @@ export function CategoriesProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      // Pass 2: Group remaining folder-less bookmarks by root domain (≥3)
       const domainMap = new Map<string, ParsedBookmark[]>();
       for (const b of stillUncategorized) {
         const domain = getRootDomain(b.url);
@@ -462,7 +610,6 @@ export function CategoriesProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      // Pass 3: Anything left goes into an "Uncategorized" section
       if (domainUncategorized.length > 0) {
         const sectionName = "Uncategorized";
         const newId = generateCategoryId(sectionName, existingIds);
@@ -488,16 +635,17 @@ export function CategoriesProvider({ children }: { children: ReactNode }) {
 
     setCategories(next);
     localStorage.setItem(foyerKey("categories", uidRef.current), JSON.stringify(next));
-    forceSync(next);
+    forceSync(next, favoritesRef.current);
     return result;
   }, [forceSync]);
 
   return (
     <CategoriesContext.Provider value={{
-      categories, loading,
+      categories, favorites, loading,
       addSite, editSite, deleteSite, moveSite,
       addCategory, editCategory, deleteCategory, reorderCategories,
       replaceAll,
+      addFavorite, removeFavorite, toggleFavorite, reorderFavorites,
       importBookmarks,
     }}>
       {children}

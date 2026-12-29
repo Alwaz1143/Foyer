@@ -5,6 +5,7 @@ export function foyerKey(key: string, uid?: string | null): string {
 /** Keys a guest can create while browsing unauthenticated. */
 const GUEST_MIGRATABLE_KEYS = [
   "categories",
+  "favorites",
   "weather_location",
   "wallpaperEnabled",
   "customWallpaperKeywords",
