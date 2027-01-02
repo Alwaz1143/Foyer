@@ -11,6 +11,19 @@ export interface LocationData {
   source: "saved" | "gps" | "default" | "manual";
 }
 
+const LOCATION_DRIFT_THRESHOLD_KM = 3;
+
+function distanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
 export function useLocation() {
   const { user } = useAuth();
   const [location, setLocation] = useState<LocationData | null>(null);
@@ -19,42 +32,54 @@ export function useLocation() {
   const [retryCount, setRetryCount] = useState(0);
   const uidRef = useRef(user?.uid);
   uidRef.current = user?.uid;
+  const forceRefreshRef = useRef(false);
 
   const loadLocation = useCallback(() => {
     const uid = uidRef.current;
+    const forceRefresh = forceRefreshRef.current;
+    forceRefreshRef.current = false;
     let cancelled = false;
 
-    setLoading(true);
     setError(null);
 
-    const saved = () => {
+    const readCached = (): LocationData | null => {
       const stored = localStorage.getItem(foyerKey("weather_location", uid));
-      if (stored) {
-        try {
-          const parsed = JSON.parse(stored) as LocationData;
-          if (parsed.lat && parsed.lon) {
-            // Legacy fallback persisted before the source flag existed — drop
-            // it so geolocation is retried (the user may have granted access).
-            if (
-              !parsed.source &&
-              parsed.lat === 40.7128 &&
-              parsed.lon === -74.006
-            ) {
-              localStorage.removeItem(foyerKey("weather_location", uid));
-              return false;
-            }
-            setLocation({ ...parsed, source: "saved" });
-            setLoading(false);
-            return true;
+      if (!stored) return null;
+      try {
+        const parsed = JSON.parse(stored) as LocationData;
+        if (parsed.lat && parsed.lon) {
+          // Legacy fallback persisted before the source flag existed — drop
+          // it so geolocation is retried (the user may have granted access).
+          if (
+            !parsed.source &&
+            parsed.lat === 40.7128 &&
+            parsed.lon === -74.006
+          ) {
+            localStorage.removeItem(foyerKey("weather_location", uid));
+            return null;
           }
-        } catch (err) {
-          console.error("Failed to parse stored location:", err);
+          return {
+            ...parsed,
+            source: parsed.source === "manual" ? "manual" : "gps",
+          };
         }
+      } catch (err) {
+        console.error("Failed to parse stored location:", err);
       }
-      return false;
+      return null;
     };
 
-    if (saved()) return;
+    const cached = readCached();
+    if (cached) {
+      setLocation(cached);
+      setLoading(false);
+      // Respect explicit manual city selection unless user explicitly asks to locate
+      if (cached.source === "manual" && !forceRefresh) {
+        return;
+      }
+    } else {
+      setLoading(true);
+    }
 
     const save = (loc: LocationData) => {
       if (cancelled) return;
@@ -74,6 +99,18 @@ export function useLocation() {
         async (pos) => {
           if (cancelled) return;
           const { latitude, longitude } = pos.coords;
+
+          // Skip reverse-geocode & weather refetch if user hasn't moved meaningfully
+          if (
+            cached &&
+            !forceRefresh &&
+            cached.city &&
+            cached.city !== "Unknown" &&
+            distanceKm(cached.lat, cached.lon, latitude, longitude) < LOCATION_DRIFT_THRESHOLD_KM
+          ) {
+            return;
+          }
+
           try {
             const res = await fetch(
               `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${latitude}&longitude=${longitude}&localityLanguage=en`
@@ -90,14 +127,19 @@ export function useLocation() {
         },
         () => {
           if (!cancelled) {
-            setDefault();
+            // Keep cached GPS location if background re-check fails/times out
+            if (!cached) setDefault();
             setLoading(false);
           }
         },
-        { timeout: 20000 }
+        {
+          enableHighAccuracy: false,
+          timeout: 15000,
+          maximumAge: forceRefresh ? 0 : 5 * 60 * 1000,
+        }
       );
     } else {
-      setDefault();
+      if (!cached) setDefault();
       setLoading(false);
     }
 
@@ -109,7 +151,7 @@ export function useLocation() {
   useEffect(() => {
     const cleanup = loadLocation();
     return cleanup;
-  }, [loadLocation, retryCount]);
+  }, [loadLocation, retryCount, user?.uid]);
 
   const setCustomLocation = useCallback(async (city: string) => {
     try {
@@ -124,13 +166,16 @@ export function useLocation() {
         setLocation(loc);
         return true;
       }
-      } catch (err) {
-        console.error("Geocoding search failed:", err);
-      }
+    } catch (err) {
+      console.error("Geocoding search failed:", err);
+    }
     return false;
   }, []);
 
-  const retry = useCallback(() => setRetryCount((c) => c + 1), []);
+  const retry = useCallback(() => {
+    forceRefreshRef.current = true;
+    setRetryCount((c) => c + 1);
+  }, []);
 
   return { location, loading, error, setCustomLocation, retry };
 }

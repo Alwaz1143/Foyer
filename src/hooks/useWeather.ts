@@ -48,7 +48,7 @@ const WMO_CODES: Record<number, { condition: string; icon: string }> = {
 };
 
 export function useWeather() {
-  const { location, loading: locLoading } = useLocation();
+  const { location, retry: refreshLocation } = useLocation();
   const [weather, setWeather] = useState<WeatherData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -122,5 +122,5 @@ export function useWeather() {
 
   const retry = useCallback(() => setRetryCount((c) => c + 1), []);
 
-  return { weather, loading, location, error, retry };
+  return { weather, loading, location, error, retry, refreshLocation };
 }

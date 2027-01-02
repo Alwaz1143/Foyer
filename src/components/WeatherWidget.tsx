@@ -3,9 +3,9 @@
 import { useWeather } from "@/hooks/useWeather";
 
 export default function WeatherWidget() {
-  const { weather, loading, location, error, retry } = useWeather();
+  const { weather, loading, location, error, retry, refreshLocation } = useWeather();
 
-  if (loading) {
+  if (loading && !weather) {
     return (
       <div className="widget widget-weather">
         <div className="weather-skeleton">
@@ -54,7 +54,7 @@ export default function WeatherWidget() {
             <>
               <span className="weather-dot">·</span>
               {location.source === "default" ? (
-                <button className="weather-locate" onClick={retry} title="Use my location" aria-label="Use my location">
+                <button className="weather-locate" onClick={refreshLocation} title="Use my location" aria-label="Use my location">
                   <i className="fas fa-location-crosshair"></i>
                   <span>{location.city}</span>
                 </button>
